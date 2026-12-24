@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KV cache, from basic to advanced</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#586577;--line:#d5dce5;--soft:#eaeef3;--accent:#2457d6;--good:#17794a;--bad:#b9322b;
+--A:#2f6fde;--B:#c2620a;--C:#1c8650;--D:#8248c9;--E:#bd3468}
+@media(prefers-color-scheme:dark){:root{--bg:#11151b;--card:#1a2028;--ink:#e7ecf2;--muted:#9dabbb;--line:#323c49;--soft:#252d38;--accent:#7ea6ff;--good:#5fcf97;--bad:#ff8a80}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.app{display:grid;grid-template-columns:270px minmax(0,1fr);max-width:1320px;margin:auto}
+nav{position:sticky;top:0;height:100vh;overflow:auto;padding:24px 14px;border-right:1px solid var(--line);font-size:14px}
+nav b{display:block;margin:16px 8px 4px;color:var(--muted);font-weight:600}
+nav a{display:block;padding:5px 8px;border-radius:6px;color:var(--ink);text-decoration:none}
+nav a:hover{background:var(--soft)}
+nav a.on{background:var(--accent);color:var(--bg)}
+main{padding:40px clamp(16px,4vw,56px) 100px;min-width:0}
+h1{font-size:34px;line-height:1.2;margin:0 0 12px}
+h2{font-size:25px;line-height:1.3;margin:0 0 8px}
+h3{font-size:17px;margin:24px 0 8px}
+p{max-width:72ch;margin:0 0 14px}
+a{color:var(--accent)}
+.level{margin:72px 0 0;padding-top:18px;border-top:3px solid var(--ink);font-size:20px;font-weight:700}
+.level span{display:block;font-size:15px;font-weight:400;color:var(--muted)}
+section{padding-top:44px;scroll-margin-top:4px}
+.viz{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin:18px 0}
+.note{max-width:72ch;padding:12px 16px;background:var(--soft);border-radius:8px;margin:0 0 14px}
+.muted{color:var(--muted)}.small{font-size:14px}
+button,select,input[type=text]{font:inherit;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:7px 13px}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--accent)}
+button.p{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
+button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.msg{margin:14px 0;min-height:52px;font-weight:500}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin-bottom:18px}
+.ctl label{font-size:14px}.ctl output{float:right;font-weight:600}
+input[type=range]{width:100%;accent-color:var(--accent)}.ctl select{width:100%;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0 4px}
+.stats div{border-top:2px solid var(--line);padding-top:8px;font-size:14px;color:var(--muted)}
+.stats strong{display:block;font-size:23px;line-height:1.3;color:var(--ink)}
+.t{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:34px;padding:0 9px;border-radius:6px;border:1px solid var(--line);font-size:14px;background:var(--card)}
+.A{--c:var(--A)}.B{--c:var(--B)}.C{--c:var(--C)}.D{--c:var(--D)}.E{--c:var(--E)}
+.fill{background:var(--c);border-color:var(--c);color:#fff}
+.hatch{background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--c,var(--muted)) 50%,transparent) 0 3px,transparent 3px 8px);border-color:var(--c,var(--line))}
+.read{border-color:var(--c);border-width:2px}
+.out{border:2px dashed var(--ink)}
+.strip{display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px;margin:10px 0}
+.strip i{height:38px;border:1px solid var(--line);border-radius:3px}
+.strip i.edge{margin-left:3px}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--muted);margin-top:14px}
+.key i{display:inline-block;width:15px;height:15px;border:1px solid var(--line);border-radius:3px;vertical-align:-2px;margin-right:6px}
+.gpu{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.blk{border:1px solid var(--line);border-radius:7px;padding:6px;font-size:13px}
+.blk.own{border-color:var(--c);border-width:2px}.blk.new{outline:3px solid var(--ink);outline-offset:1px}
+.blk .s{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-top:4px}
+.blk .s i{height:16px;border-radius:3px;border:1px solid var(--line)}
+.req{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.chip{display:inline-block;padding:2px 9px;border:1px solid var(--c,var(--line));border-radius:6px;font-size:13px;font-variant-numeric:tabular-nums}
+.bar{display:grid;grid-template-columns:minmax(110px,190px) minmax(0,1fr) minmax(90px,auto);gap:12px;align-items:center;margin:9px 0;font-size:14px}
+.bar>div{height:24px;background:var(--soft);border-radius:5px;overflow:hidden}
+.bar>div>i{display:block;height:100%;background:var(--c,var(--accent));min-width:2px}
+.bar>b{font-variant-numeric:tabular-nums;text-align:right}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.scroll{overflow-x:auto}
+pre{background:var(--soft);border-radius:8px;padding:14px 16px;white-space:pre-wrap;font-size:14px;line-height:1.55;margin:0 0 14px}
+.good{color:var(--good);font-weight:600}.bad{color:var(--bad);font-weight:600}
+.chain{display:flex;flex-wrap:wrap;gap:10px}
+.link{flex:1 1 165px;border:2px solid var(--line);border-radius:8px;padding:10px;font-size:14px}
+.link.hit{border-color:var(--good)}.link.miss{border-color:var(--bad)}.link.part{border-style:dashed}
+code{font-size:.92em}
+.tier{display:grid;grid-template-columns:150px minmax(0,1fr);gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);min-height:62px}
+.gr{display:flex;height:30px;margin:3px 0}.gr i{font-style:normal;font-size:12px;border-radius:4px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);min-width:0;overflow:hidden}
+svg text{fill:var(--ink);font-size:13px}
+details{border-bottom:1px solid var(--line);padding:11px 0;max-width:80ch}summary{cursor:pointer;font-weight:600}details p{margin:8px 0 0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px}.two>*{min-width:0}.two .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.mx{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px;max-width:300px}.mx i{aspect-ratio:1;border-radius:4px;border:1px solid var(--line)}
+.mx i.read,.key i.read,.gr i.read{border:2px solid var(--c)}.key i.out{border:2px dashed var(--ink)}
+.mem{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:2px}.mem i{height:24px;border:1px solid var(--line);border-radius:3px}
+.gl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:12px;align-items:center;font-size:14px}.gr i.sp{border-color:transparent}
+.play{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:16px}.play input{flex:1 1 160px;width:auto}
+.dim{opacity:.35}.wide{min-width:600px;width:100%;height:auto;display:block}
+.stages{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}.stages .chip{padding:5px 11px}.stages .now{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
+@media(max-width:860px){.gl{grid-template-columns:1fr;gap:0}.app{display:block}nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);columns:2}nav b{break-after:avoid}.strip{grid-template-columns:repeat(16,minmax(0,1fr))}.tier{grid-template-columns:1fr}.bar{grid-template-columns:1fr auto}.bar>div{grid-column:1/-1;grid-row:2}}
+</style>
+</head>
+<body>
+<div class="app">
+<nav id="nav" aria-label="Lessons"></nav>
+<main>
+<h1>KV cache, from basic to advanced</h1>
+<p>Start at the top if this is new to you. Each lesson has one idea and one thing to try, and builds on the one before it.</p>
+<p class="muted">The simulations use tiny numbers (4 tokens per block, one word per token) so you can see everything. Real engines use the same logic with bigger numbers.</p>
+
+<div class="level">Level 1: The problem<span>What the KV cache is and why it eats memory</span></div>
+
+<section id="why" data-t="Why a KV cache exists"><h2>1. Why a KV cache exists</h2>
+<p>A language model writes one token at a time. To choose the next token, it looks back at every earlier token through two stored vectors: a <b>key</b> (what this token is about) and a <b>value</b> (what it contributes). Those vectors never change once computed, so we save them. That saved data is the KV cache.</p>
+<div class="viz" id="v-why"></div>
+<p>The first step, which reads the whole prompt, is called <b>prefill</b>. It sets the time to first token. Every later step is <b>decode</b>, and sets the delay between tokens. Prefill is limited by how fast the GPU calculates; decode is mostly limited by how fast it reads memory.</p>
+<p class="note">For a 1,000-token prompt and 100 output tokens, the model processes 104,950 tokens without a cache and 1,099 with one.</p></section>
+
+<section id="size" data-t="How big it gets"><h2>2. How big it gets</h2>
+<p>The cache saves work but costs memory, and it grows with every token of every active conversation.</p>
+<div class="viz" id="v-size"></div>
+<pre>bytes per token = 2 (key + value) × layers × KV heads × head size × bytes per number</pre>
+<h3>Shrinking each token's KV</h3>
+<p>Some models share keys and values between attention heads. This makes each token smaller, and works alongside everything below.</p>
+<div class="viz" id="v-heads"></div></section>
+
+<section id="waste" data-t="How memory gets wasted"><h2>3. How memory gets wasted</h2>
+<p>Older systems gave each request one unbroken stretch of memory, sized for the longest answer it <em>might</em> give. Step through what goes wrong.</p>
+<div class="viz" id="v-waste"></div>
+<p><b>Internal fragmentation</b> is space reserved but never used. <b>External fragmentation</b> is free space split into holes that are too small. The PagedAttention authors measured 60–80% of KV memory being wasted in earlier systems.</p></section>
+
+<div class="level">Level 2: Paged attention<span>Small blocks, handed out only when needed</span></div>
+
+<section id="alloc" data-t="How blocks are allocated"><h2>4. How blocks are allocated</h2>
+<p>Cut GPU memory into equal blocks. Give a request a block only when it needs one. Keep a small <b>block table</b> per request that records where each piece went. Start some requests, then add tokens and watch when a new block is taken.</p>
+<div class="viz" id="v-alloc"></div>
+<pre>add_token(request):
+    if request's last block is full:
+        block = free_list.pop()          # any free block works
+        request.block_table.append(block)
+    write key and value into the next empty slot
+
+finish(request):
+    return its blocks to the free list   # reusable right away</pre>
+<p>Taking or returning a block is a constant-time operation. There is no search for a large enough gap, because all blocks are the same size.</p>
+<h3>The idea comes from operating systems</h3>
+<div class="scroll"><table><tr><th>Operating system</th><th>Paged attention</th></tr>
+<tr><td>Program</td><td>Request</td></tr><tr><td>Page</td><td>Logical block (its position in the text)</td></tr><tr><td>Page frame</td><td>Physical block (its place in GPU memory)</td></tr><tr><td>Page table</td><td>Block table</td></tr><tr><td>Shared memory page</td><td>Shared prompt block</td></tr></table></div>
+<p style="margin-top:14px"><b>Where the comparison stops:</b> a program can run with some pages missing. Attention needs <em>all</em> of a request's KV at every step.</p></section>
+
+<section id="gain" data-t="How much memory it saves"><h2>5. How much memory it saves</h2>
+<p>With blocks, the only waste is the empty tail of the last block: at most <b>block size − 1</b> tokens per request. The saved memory lets more requests run together, and that is where the speedup comes from.</p>
+<div class="viz" id="v-gain"></div>
+<p>Try changing the block size. <b>Small blocks</b> waste less and match shared text more precisely, but need more table entries. <b>Large blocks</b> need fewer lookups, but waste more and share less.</p></section>
+
+<section id="attend" data-t="Attention over scattered blocks"><h2>6. Attention over scattered blocks</h2>
+<p>If the blocks are scattered, how does the maths still work? The GPU follows the block table in order and combines the results. Attention is a weighted sum, and a sum can be built in pieces.</p>
+<div class="viz" id="v-attend"></div>
+<p class="muted small">Simplified: each value here is one number, but really it is a vector. Real GPU code may order these operations differently; the result is mathematically the same.</p></section>
+
+<div class="level">Level 3: Saving more blocks<span>Store the same text once</span></div>
+
+<section id="share" data-t="Five ways to share blocks"><h2>7. Five ways to share blocks</h2>
+<p>If two requests start with the same text, their KV for that text is identical. Both block tables can point to the same physical block. A <b>reference count</b> records how many are using it, and the block is released only when that reaches zero.</p>
+<div class="viz" id="v-share"></div></section>
+
+<section id="cow" data-t="Copy-on-write"><h2>8. Copy-on-write</h2>
+<p>Sharing is safe for reading. But what if one request wants to write into a shared block that still has room? It makes its own copy first, and copies only that one block.</p>
+<div class="viz" id="v-cow"></div>
+<p>If the shared blocks are all full, nothing needs copying: the new token simply goes in a new block. Automatic prefix caching in vLLM shares only full blocks, so it avoids this case.</p></section>
+
+<div class="level">Level 4: Finding matches fast<span>The search algorithms behind prefix caching</span></div>
+
+<section id="speed" data-t="Why the search is fast"><h2>9. Why the search is fast</h2>
+<p>Keep a request's blocks after it finishes, and later requests can reuse them. But with thousands of cached prompts, how do you find the longest match? Checking them all is slow. Two methods avoid it, and neither slows down as more prompts are cached.</p>
+<div class="viz" id="v-speed"></div>
+<p>Only a match from the <b>very first token</b> counts. Each token's KV depends on everything before it, so the same sentence after a different beginning has different KV.</p></section>
+
+<section id="hash" data-t="Method A: hash chain (vLLM)"><h2>10. Method A: hash chain (vLLM)</h2>
+<p>Give each full block a fingerprint made from <b>its own tokens plus the previous block's fingerprint</b>. If a fingerprint is in the table, everything up to that point matches too. Look up blocks in order and stop at the first miss.</p>
+<div class="viz" id="v-hash"></div>
+<pre>parent = salt
+for block in full_blocks(prompt):
+    parent = hash(parent, block.tokens)
+    if parent not in table: break        # first miss: stop
+    reuse(table[parent])                 # average constant time</pre>
+<p><b>Why tenants matter:</b> a cached prompt answers faster, so someone could time responses to guess what others have sent. Adding a different <b>salt</b> per tenant gives the same text different fingerprints. Users who share a salt can still probe each other.</p></section>
+
+<section id="radix" data-t="Method B: radix tree (SGLang)"><h2>11. Method B: radix tree (SGLang)</h2>
+<p>Store prompts as a tree. Shared beginnings are one branch, and the tree splits where prompts differ. To match a new prompt, start at the root and follow the branch that begins with the next token.</p>
+<div class="viz" id="v-radix"></div>
+<p>At each node, the first token picks the branch directly, so other branches are never checked. When space runs out, the <b>least recently used leaf</b> goes first. Shared beginnings sit deeper inside the tree, so they survive longer. Anything an active request is using cannot be removed.</p></section>
+
+<section id="versus" data-t="Hash chain or radix tree?"><h2>12. Hash chain or radix tree?</h2>
+<p>Both find the same kind of match. The clearest difference is how precisely they can cut it.</p>
+<div class="viz" id="v-versus"></div>
+<div class="scroll"><table><tr><th></th><th>Hash chain</th><th>Radix tree</th></tr>
+<tr><td>Used by</td><td>vLLM</td><td>SGLang</td></tr>
+<tr><td>Stored as</td><td>Table: fingerprint → block</td><td>Tree of token sequences</td></tr>
+<tr><td>Search work</td><td>One hash and lookup per block</td><td>Compare tokens along one path</td></tr>
+<tr><td>Match size</td><td>Whole blocks</td><td>Whole pages; exact tokens if page size is 1</td></tr>
+<tr><td>Upkeep</td><td>Simple: add or remove entries</td><td>Splits nodes and tracks branches</td></tr>
+<tr><td>Extra strength</td><td>Blocks are independent and easy to manage</td><td>Shows which prompts are related, which helps scheduling</td></tr></table></div></section>
+
+<div class="level">Level 5: Under pressure<span>What happens when many requests compete</span></div>
+
+<section id="evict" data-t="When memory runs out"><h2>13. When memory runs out</h2>
+<p>The engine gives up the cheapest thing first: free blocks, then old cached blocks nobody is using, and finally a running request.</p>
+<div class="viz" id="v-evict"></div>
+<p>A paused request can come back in two ways. <b>Recompute:</b> drop its KV and rebuild it from the tokens later. <b>Swap:</b> copy its KV to normal RAM and bring it back. The whole request is paused, because attention can't run with part of its KV.</p></section>
+
+<section id="batch" data-t="Continuous batching"><h2>14. Continuous batching</h2>
+<p>A GPU serves many requests at once. <b>Static batching</b> waits for the slowest request before starting the next group. <b>Continuous batching</b> fills a place as soon as it opens. Paging helps by fitting more places in memory.</p>
+<div class="viz" id="v-batch"></div></section>
+
+<section id="order" data-t="Cache-aware scheduling"><h2>15. Cache-aware scheduling</h2>
+<p>The order of waiting requests affects how often the cache helps. SGLang can run requests with the longest cached match first.</p>
+<div class="viz" id="v-order"></div>
+<p>The trade-off is fairness: a request with no match could wait a long time, so real schedulers need to balance the two.</p></section>
+
+<div class="level">Level 6: Beyond one GPU<span>More storage, more servers</span></div>
+
+<section id="tiers" data-t="GPU, RAM and shared storage"><h2>16. GPU, RAM and shared storage</h2>
+<p>Instead of deleting old KV, SGLang's HiCache can move it somewhere bigger and slower. Follow one prompt through all three tiers.</p>
+<div class="viz" id="v-tiers"></div>
+<div class="scroll"><table><tr><th>Tier</th><th>Where</th><th>Who can use it</th></tr><tr><td>L1</td><td>GPU memory</td><td>One server process</td></tr><tr><td>L2</td><td>Computer RAM</td><td>One server process, even on the same machine</td></tr><tr><td>L3</td><td>Storage backend</td><td>Many servers, if set up to be shared</td></tr></table></div>
+<p style="margin-top:14px">KV must be back on the GPU before it can be used. So these tiers let you <em>remember</em> more; they don't let one running request exceed GPU memory.</p></section>
+
+<section id="fetch" data-t="Fetch it or recompute it?"><h2>17. Fetch it or recompute it?</h2>
+<p>A stored match isn't always worth using. If storage is slow, the GPU could rebuild the KV sooner.</p>
+<div class="viz" id="v-fetch"></div>
+<pre>fetching wins when:  bandwidth > bytes per token × prefill tokens per second</pre>
+<h3>How long to wait for a fetch</h3>
+<div class="scroll"><table><tr><th>Policy</th><th>What it does</th><th>Good for</th></tr><tr><td><code>best_effort</code></td><td>Stops when the GPU is ready and uses what has arrived</td><td>Lowest delay</td></tr><tr><td><code>wait_complete</code></td><td>Waits for everything</td><td>Most reuse</td></tr><tr><td><code>timeout</code></td><td>Waits up to a limit</td><td>Production, with a tuned limit</td></tr></table></div>
+<h3>When to save KV to the next tier</h3>
+<div class="scroll"><table><tr><th>Policy</th><th>When it copies</th><th>Trade-off</th></tr><tr><td><code>write_through</code></td><td>Right away</td><td>Most reuse, most copying</td></tr><tr><td><code>write_through_selective</code></td><td>After repeated use</td><td>Only popular data is copied</td></tr><tr><td><code>write_back</code></td><td>When it is evicted</td><td>Least copying; other servers see it later</td></tr></table></div></section>
+
+<section id="route" data-t="Many servers"><h2>18. Many servers</h2>
+<p>A cache helps only if the request reaches the server that has it. Two people, X and Y, each send three messages.</p>
+<div class="viz" id="v-route"></div>
+<p>Real routers also consider load, so that one popular server isn't overwhelmed. A shared L3 helps too, because any server can fetch the KV.</p></section>
+
+<section id="more" data-t="Other techniques"><h2>19. Other techniques</h2>
+<p>These solve different problems, and most can be combined with paging and prefix caching.</p>
+<div class="scroll"><table><tr><th>Technique</th><th>What it changes</th></tr>
+<tr><td>GQA and MQA</td><td>Attention heads share keys and values, so each token needs less KV.</td></tr>
+<tr><td>MLA</td><td>Stores a small compressed vector in place of full keys and values. Used by DeepSeek.</td></tr>
+<tr><td>GTA and GLA</td><td>Newer variants: GTA ties keys and values together; GLA splits the compressed form into groups so it spreads across GPUs.</td></tr>
+<tr><td>KV quantisation</td><td>Uses fewer bits per number. For example, 8-bit is half the size of 16-bit, with some accuracy risk.</td></tr>
+<tr><td>Speculative decoding</td><td>A small model guesses several tokens and the large model checks them together. A temporary guess may need extra blocks.</td></tr>
+<tr><td>Prefill/decode separation</td><td>Different GPUs handle prefill and decode, and KV is sent between them.</td></tr>
+<tr><td>CUDA virtual memory</td><td>The GPU's own address translation makes scattered memory look unbroken. Its pages are much larger, typically 2 MB.</td></tr>
+<tr><td>Layer-by-layer loading</td><td>Loads layer N+1 from RAM while computing layer N, which hides much of the transfer time.</td></tr></table></div></section>
+
+<div class="level">Put it together<span>One request, from start to finish</span></div>
+
+<section id="recap" data-t="The full journey"><h2>20. The full journey</h2>
+<ol>
+<li><b>Route</b> the request to a server likely to have its prefix. <a href="#route">18</a></li>
+<li><b>Match</b> the prompt using a hash chain or radix tree. <a href="#hash">10</a>, <a href="#radix">11</a></li>
+<li><b>Fetch</b> more of the match from RAM or storage, if that is faster. <a href="#tiers">16</a>, <a href="#fetch">17</a></li>
+<li><b>Share</b> the matched blocks by raising their reference counts. <a href="#share">7</a></li>
+<li><b>Allocate</b> blocks for the remaining tokens, evicting old ones if needed. <a href="#alloc">4</a>, <a href="#evict">13</a></li>
+<li><b>Prefill</b> only the unmatched part. <a href="#why">1</a></li>
+<li><b>Decode</b> in a continuous batch, reading KV through the block table. <a href="#attend">6</a>, <a href="#batch">14</a></li>
+<li><b>Finish</b>: lower the reference counts, but keep the blocks cached for next time. <a href="#radix">11</a></li></ol>
+<h3>Check yourself</h3>
+<details><summary>Does paging make each token's KV smaller?</summary><p>No. It removes wasted space around the tokens. GQA, MLA and quantisation make the KV itself smaller.</p></details>
+<details><summary>Why does paging improve throughput if following a table adds a little work?</summary><p>More requests fit in memory, so the GPU processes a larger batch. That gain outweighs the small lookup cost.</p></details>
+<details><summary>What is the difference between paged attention and prefix caching?</summary><p>Paged attention decides where KV is stored. Prefix caching decides whether existing KV can be reused. Prefix caching points to blocks that paging manages.</p></details>
+<details><summary>Two prompts contain the same document, but in a different position. Can they share its KV?</summary><p>Not with prefix caching. The text before it differs, so the KV differs. Put stable text first and keep document order the same.</p></details>
+<details><summary>If a whole prompt is cached, is there still work to do?</summary><p>Yes. The model must process at least the last token to get the scores for the next one. Block-based caches may redo the last block.</p></details>
+<h3>Sources</h3>
+<ul><li><a href="https://hamzaelshafie.bearblog.dev/paged-attention-from-first-principles-a-view-inside-vllm/">Paged Attention from First Principles</a></li><li><a href="https://www.analyticsvidhya.com/blog/2026/08/pagedattention-radixattention-llm-kv-cache/">PagedAttention vs. RadixAttention</a></li><li><a href="https://docs.sglang.io/docs/advanced_features/hicache_design">SGLang HiCache design</a></li></ul></section>
+</main></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const n0=x=>Math.round(x).toLocaleString('en-US'), esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const range=(a,b)=>Array.from({length:b-a+1},(_,i)=>a+i), COL='ABCDE';
+const bar=(label,frac,val,cls='')=>`<div class="bar"><span>${label}</span><div class="${cls}"><i style="width:${Math.max(.3,Math.min(100,frac*100))}%"></i></div><b>${val}</b></div>`;
+const stats=a=>`<div class="stats">${a.map(([v,l])=>`<div><strong>${v}</strong>${l}</div>`).join('')}</div>`;
+
+$('#nav').innerHTML=$$('.level,section').map(e=>e.matches('.level')?`<b>${e.firstChild.textContent}</b>`:`<a href="#${e.id}">${$('h2',e).textContent.match(/^\d+/)[0]}. ${e.dataset.t}</a>`).join('');
+function mark(){let cur=$('section');$$('section').forEach(s=>{if(s.getBoundingClientRect().top<160)cur=s});$$('#nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+cur.id))}
+addEventListener('scroll',mark,{passive:true});mark();
+
+function stepper(id,frames,draw){
+  const v=$(id);let i=0;
+  v.innerHTML='<div class="stage"></div><p class="msg" aria-live="polite"></p><div class="row"><button class="prev">Back</button><button class="p next">Next step</button><span class="muted small count"></span></div>';
+  const go=()=>{$('.stage',v).innerHTML=draw(frames[i],i);$('.msg',v).innerHTML=frames[i].m;$('.count',v).textContent=`Step ${i+1} of ${frames.length}`;$('.prev',v).disabled=!i;$('.next',v).textContent=i===frames.length-1?'Start again':'Next step'};
+  $('.prev',v).onclick=()=>{i--;go()};$('.next',v).onclick=()=>{i=(i+1)%frames.length;go()};go();
+}
+function controls(id,html,update){
+  const v=$(id);v.innerHTML=`<div class="ctl">${html}</div><div class="res"></div>`;
+  const go=()=>{const o={};$$('[name]',v).forEach(e=>{o[e.name]=+e.value;const t=e.parentNode.querySelector('output');if(t)t.textContent=n1(o[e.name])+(e.dataset.u||'')});$('.res',v).innerHTML=update(o)};
+  v.addEventListener('input',go);go();
+}
+const n1=x=>x.toLocaleString('en-US',{maximumFractionDigits:2});
+const slider=(name,label,min,max,step,val,u='')=>`<label>${label}<output></output><input type="range" name="${name}" min="${min}" max="${max}" step="${step}" value="${val}" data-u="${u}"></label>`;
+const select=(name,label,opts,val)=>`<label>${label}<select name="${name}">${opts.map(([v,l])=>`<option value="${v}" ${v===val?'selected':''}>${l}</option>`).join('')}</select></label>`;
+function toggles(id,opts,draw){
+  const v=$(id);v.innerHTML=`<div class="row">${opts.map((o,i)=>`<button data-i="${i}">${o}</button>`).join('')}</div><div class="res" aria-live="polite" style="margin-top:18px"></div>`;
+  const go=i=>{$$('button',v).forEach((b,j)=>b.setAttribute('aria-pressed',i===j));$('.res',v).innerHTML=draw(i)};
+  $$('button',v).forEach((b,i)=>b.onclick=()=>go(i));go(0);
+}
+
+{ // 1
+  const words=['The','cat','sat','on','the','mat','and','slept'],P=4;let n=1;const v=$('#v-why');
+  const draw=()=>{
+    const inputs=P+n-1;let a=0;for(let i=0;i<n;i++)a+=P+i;const b=P+n-1;
+    const line=c=>words.slice(0,inputs).map((w,i)=>`<span class="t A ${!c||n===1||i===inputs-1?'fill':'read'}">${w}</span>`).join('')+`<span class="t out">${words[inputs]}</span>`;
+    v.innerHTML=`<p><b>${n===1?'Prefill: read the whole prompt':'Decode: step '+(n-1)}</b></p><h3>Without a cache</h3><div class="row">${line(0)}</div><h3>With a cache</h3><div class="row">${line(1)}</div>
+    <div class="key"><span><i class="A fill"></i>Computed now</span><span><i class="A read"></i>Read from the cache</span><span><i class="out"></i>New token</span></div>
+    ${stats([[a,'Tokens computed so far, no cache'],[b,'Tokens computed so far, with cache']])}<div class="row" style="margin-top:14px"><button class="p">${n===4?'Start again':'Generate next token'}</button></div>`;
+    $('button',v).onclick=()=>{n=n===4?1:n+1;draw();$('button',v).focus({preventScroll:true})};
+  };draw();
+}
+{ // 2
+  const M=[{n:'Llama 2 13B',l:40,h:40},{n:'Llama 3 8B',l:32,h:8},{n:'Llama 2 70B',l:80,h:8}];
+  controls('#v-size',select('m','Model (16-bit)',M.map((m,i)=>[i,m.n]),0)+slider('t','Tokens per conversation',512,32768,512,4096)+slider('g','GPU memory for KV',4,80,1,12,' GB'),o=>{
+    const m=M[o.m],b=2*m.l*m.h*128*2,c=b*o.t,fit=Math.floor(o.g*1e9/c);
+    return stats([[n0(b/1024)+' KiB','Per token'],[n1(c/2**30)+' GiB','Per conversation'],[n0(fit),'Conversations that fit, with no waste']])+(fit?'':'<p class="bad">One conversation this long does not fit.</p>')});
+  $('#v-heads').innerHTML='<p><b>KV per token for a 40-layer, 40-head model, 16-bit</b></p>'+bar('Every head has its own (40)',1,'800 KiB')+bar('Grouped, GQA (8 groups)',.2,'160 KiB')+bar('One shared set, MQA',.025,'20 KiB');
+}
+{ // 3
+  const s=(r,a,l,u)=>({r,a,l,u});
+  const F=[
+   {q:[],m:'An empty stretch of GPU memory with room for 32 tokens.'},
+   {q:[s('A',0,8,3),s('B',8,10,4),s('C',18,8,6),s('D',26,6,5)],m:'Four requests arrive. Each reserves its maximum. Memory is now full, yet only 18 of 32 slots hold anything. The striped slots are <b>internal fragmentation</b>.'},
+   {q:[s('B',8,10,4),s('D',26,6,5)],m:'A and C finish. That frees 16 slots, in two separate holes of 8.'},
+   {q:[s('B',8,10,4),s('D',26,6,5)],m:'<span class="bad">E needs 12 slots in a row, but the largest hole is 8.</span> It must wait even though 16 are free. This is <b>external fragmentation</b>.'},
+   {p:1,q:[s('B',8,4,4),s('D',24,8,5),s('E',0,4,4),s('E',16,4,3)],m:'<span class="good">Now cut the same memory into blocks of 4.</span> B needs 1 block and D needs 2. E has 7 tokens so far, so it takes 2 blocks from anywhere. Three blocks are still free.'}];
+  stepper('#v-waste',F,f=>{const a=Array(32).fill('');f.q.forEach(x=>{for(let i=0;i<x.l;i++)a[x.a+i]=x.r+(i<x.u?' fill':' hatch')});
+   return `<div class="strip">${a.map((c,i)=>`<i class="${c} ${f.p&&i%4===0&&i?'edge':''}"></i>`).join('')}</div><div class="key">${[...new Set(f.q.map(x=>x.r))].map(r=>`<span><i class="${r} fill"></i>Request ${r}</span>`).join('')}<span><i class="hatch"></i>Held but empty</span><span><i></i>Free</span></div>`});
+}
+{ // 4
+  const S=4,N=24,pre={A:7,B:5,C:10,D:3},v=$('#v-alloc');let free,req,last,msg;
+  const reset=()=>{free=[7,2,13,19,5,10,22,0,16,3,11,20,8,14,1,23,6,17,9,4,21,12,15,18];req={};last=[];msg='Start request A. It has 7 tokens, so it needs 7 ÷ 4, rounded up: 2 blocks.'};
+  const act=(k,r)=>{last=[];
+    if(k==='reset')reset();
+    if(k==='start'){const need=Math.ceil(pre[r]/S);if(free.length<need)msg='Not enough free blocks. Finish a request first.';else{const b=free.splice(0,need);req[r]={n:pre[r],b};last=b;msg=`${r} has ${pre[r]} tokens, so it took ${need} block${need>1?'s':''}: ${b.join(', ')}. They don't need to be next to each other.`}}
+    if(k==='add'){const q=req[r];if(q.n%S===0){if(!free.length){msg='No free blocks. A real engine would evict or pause something (lesson 13).'}else{const b=free.shift();q.b.push(b);q.n++;last=[b];msg=`${r}'s last block was full, so it took block ${b} from the front of the free list.`}}else{q.n++;last=[q.b.at(-1)];msg=`${r} still had room in block ${q.b.at(-1)}. No new block needed.`}}
+    if(k==='end'){const b=req[r].b;free.push(...b);delete req[r];msg=`${r} finished. Blocks ${b.join(', ')} went back to the free list, ready for anyone.`}
+    draw()};
+  const draw=()=>{
+    const own={};Object.entries(req).forEach(([r,q])=>q.b.forEach((b,i)=>own[b]={r,u:Math.min(S,q.n-i*S),i}));
+    const used=Object.values(req).reduce((s,q)=>s+q.b.length,0),tok=Object.values(req).reduce((s,q)=>s+q.n,0);
+    v.innerHTML=Object.keys(pre).map(r=>`<div class="req ${r}"><b class="t fill">${r}</b>${req[r]?`<span>${req[r].n} tokens</span><span class="small">Block table: ${req[r].b.map((b,i)=>`<span class="chip">${i} → ${b}</span>`).join(' ')}</span><button data-k="add" data-r="${r}">Add token</button><button data-k="end" data-r="${r}">Finish</button>`:`<button data-k="start" data-r="${r}">Start with ${pre[r]} tokens</button>`}</div>`).join('')+
+    `<p class="msg" aria-live="polite">${msg}</p><p><b>GPU memory: ${N} blocks, 4 tokens each</b></p><div class="gpu">${range(0,N-1).map(b=>{const o=own[b];return `<div class="blk ${o?'own '+o.r:''} ${last.includes(b)?'new':''}">${b}${o?` <span class="muted">${o.r}${o.i}</span>`:''}<div class="s">${range(0,3).map(i=>`<i class="${o?(i<o.u?'fill':'hatch'):''}"></i>`).join('')}</div></div>`}).join('')}</div>
+    <p class="small" style="margin-top:14px"><b>Free list, next first:</b> ${free.slice(0,10).join(', ')||'empty'}${free.length>10?' …':''}</p>${stats([[used+' of '+N,'Blocks in use'],[used*S-tok,'Slots held but empty'],[free.length,'Free blocks']])}<button data-k="reset" style="margin-top:12px">Reset</button>`;
+  };
+  v.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const{k,r}=b.dataset;act(k,r);const f=$(`button[data-k="${k}"][data-r="${r}"]`,v);if(f)f.focus({preventScroll:true})});reset();draw();
+}
+// 5
+controls('#v-gain',slider('t','Tokens actually used per request',50,2000,10,500)+select('m','Older system reserves',[[2048,'2,048 tokens'],[4096,'4,096 tokens'],[8192,'8,192 tokens']],2048)+select('b','Block size',[[1,'1 token'],[4,'4 tokens'],[16,'16 tokens'],[32,'32 tokens'],[128,'128 tokens'],[512,'512 tokens']],16),o=>{
+  const M=14648,k=Math.ceil(o.t/o.b),h=k*o.b,a=Math.floor(M/o.m),b=Math.floor(M/h),mx=Math.max(a,b);
+  return `<p><b>Requests that fit in 12 GB of KV memory (Llama 2 13B)</b></p>${bar('Reserve the maximum',a/mx,a,'B')}${bar('Paged blocks',b/mx,b)}${stats([[Math.round((1-o.t/o.m)*100)+'%','Wasted when reserving the maximum'],[n1(Math.round((1-o.t/h)*1000)/10)+'%','Wasted with blocks'],[n0(k),'Block table entries per request']])}`});
+{ // 6
+  const sc=[[1,.2,2.1,.5],[.3,1.7,.1,.9],[2.4,.6]],va=[[2,5,1,4],[3,2,6,1],[4,2]],ph=[7,2,13],f=x=>x.toFixed(2);
+  let z=0,w=0;const R=sc.map((s,i)=>{s.forEach((x,j)=>{z+=Math.exp(x);w+=Math.exp(x)*va[i][j]});return{z,w}});
+  const F=[{k:-1,m:'A new token wants to look back at 10 earlier tokens. Their KV sits in physical blocks 7, 2 and 13.'},...ph.map((p,i)=>({k:i,m:`Table entry ${i} says block ${p}. Score its keys, then add to the two running totals.`})),{k:3,m:`Divide the totals: ${f(w)} ÷ ${f(z)} = <b>${f(w/z)}</b>. With all 10 tokens side by side you get <span class="good">exactly the same ${f(w/z)}</span>.`}];
+  stepper('#v-attend',F,o=>`<div class="scroll"><table><tr><th>Block table</th><th>Scores (new token's query × key)</th><th>Values</th></tr>${ph.map((p,i)=>`<tr><td><span class="chip ${o.k===i?'A fill':''}">${i} → ${p}</span></td><td>${o.k>=i?sc[i].join(', '):'<span class="muted">not read yet</span>'}</td><td>${o.k>=i?va[i].join(', '):''}</td></tr>`).join('')}</table></div>${stats([[o.k<0?'0':f(R[Math.min(o.k,2)].z),'Running total of weights (e to the score)'],[o.k<0?'0':f(R[Math.min(o.k,2)].w),'Running total of weight × value']])}`);
+}
+{ // 7
+  const X=[
+   ['Several answers','Ask for three answers to one prompt. The prompt is stored once.',{'Answer 1':'P1 P2 P3 P4 a b','Answer 2':'P1 P2 P3 P4 c d','Answer 3':'P1 P2 P3 P4 e f'}],
+   ['Beam search','Explore several possible continuations. They share blocks until they split.',{'Beam 1':'P1 P2 P3 x1 y1','Beam 2':'P1 P2 P3 x1 y2','Beam 3':'P1 P2 P3 x1 y3','Beam 4':'P1 P2 P3 x2 y4'}],
+   ['System prompt','Every user gets the same hidden instructions. Store them once for everyone.',{'User 1':'S1 S2 S3 S4 S5 q1 r1','User 2':'S1 S2 S3 S4 S5 q2 r2','User 3':'S1 S2 S3 S4 S5 q3 r3','User 4':'S1 S2 S3 S4 S5 q4 r4'}],
+   ['Chat and agents','Each turn resends the whole history. Keep the blocks, and only the new part is computed. Turns run one after another, so this mainly saves computation.',{'Turn 1':'S u1 a1','Turn 2':'S u1 a1 u2 a2','Turn 3':'S u1 a1 u2 a2 u3 a3'}],
+   ['Documents','Document order matters. Request 3 swaps the documents, so it can share only the first block.',{'Request 1':'S D1 D2 q1','Request 2':'S D1 D2 q2','Request 3':'S D2 D1 q3'}]];
+  toggles('#v-share',X.map(x=>x[0]),i=>{const[,d,R]=X[i],c={};let tot=0;const P=Object.entries(R).map(([n,s])=>{let k='';return[n,s.split(' ').map(b=>{k+='/'+b;c[k]=(c[k]||0)+1;tot++;return[b,k]})]});const u=Object.keys(c).length;
+   return `<p>${d}</p>${P.map(([n,b])=>`<div class="tier" style="min-height:0"><b class="small">${n}</b><div class="row">${b.map(([t,k])=>`<span class="t ${c[k]>1?'A fill':''}">${t}${c[k]>1?`&nbsp;×${c[k]}`:''}</span>`).join('')}</div></div>`).join('')}<div class="key"><span><i class="A fill"></i>Shared; ×3 means three requests use it</span><span><i></i>Used by one request</span></div>${stats([[tot,'Blocks without sharing'],[u,'Blocks with sharing'],[Math.round((1-u/tot)*100)+'%','Saved']])}`});
+}
+{ // 8
+  const F=[
+   {A:[7,2],B:null,p:{7:[4,'',1],2:[2,'',1]},m:'Request A has a 6-token prompt: block 7 is full and block 2 is half full.'},
+   {A:[7,2],B:[7,2],p:{7:[4,'',2],2:[2,'',2]},m:'B is a second answer to the same prompt. Copy only the block table. Both now point to the same blocks, so each count is 2.'},
+   {A:[7,13],B:[7,2],p:{7:[4,'',2],2:[2,'',1],13:[2,'A',1]},m:'A wants to write, but block 2 is shared. It copies block 2 to block 13 and writes there. Block 2 now has only one user. Block 7 is still shared.'},
+   {A:[7,13],B:[7,2],p:{7:[4,'',2],2:[2,'B',1],13:[2,'A',1]},m:'B wants to write. It is now the only user of block 2, so it writes directly. No copy needed.'},
+   {A:[7,13],B:[7,2],p:{7:[4,'',2],2:[2,'B',1],13:[2,'A',1]},m:'<span class="good">Result: 3 blocks instead of 4.</span> With a 1,000-block prompt, you would still copy only one block.'}];
+  stepper('#v-cow',F,f=>['A','B'].map(r=>`<div class="req ${r}"><b class="t fill">${r}</b>${f[r]?`<span class="small">Block table: ${f[r].map((b,i)=>`<span class="chip">${i} → ${b}</span>`).join(' ')}</span>`:'<span class="muted">not started</span>'}</div>`).join('')+`<div class="gpu" style="margin-top:16px;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">${[7,2,13].map(b=>{const p=f.p[b];return `<div class="blk"><b>Block ${b}</b><br><span class="muted">${p?'used by '+p[2]:'free'}</span><div class="s">${range(0,3).map(i=>`<i class="${p?(i<p[0]?'D fill':i===p[0]&&p[1]?p[1]+' fill':''):''}"></i>`).join('')}</div></div>`}).join('')}</div><div class="key"><span><i class="D fill"></i>Prompt token</span><span><i class="A fill"></i>Written by A</span><span><i class="B fill"></i>Written by B</span></div>`);
+}
+// 9
+controls('#v-speed',slider('n','Cached prompts',10,10000,10,1000)+slider('l','Tokens in the new prompt',256,8192,16,2000)+select('b','Block size',[[16,'16 tokens'],[32,'32 tokens'],[64,'64 tokens']],16),o=>{
+  const a=o.n*o.l,k=Math.floor(o.l/o.b),L=x=>Math.log10(x)/8;
+  return `<p><b>Most tokens read to find the longest match</b> <span class="muted small">(log scale, so the real gap is much bigger than it looks)</span></p>${bar('Check every prompt',L(a),n0(a),'B')}${bar('Hash chain',L(o.l),n0(o.l))}${bar('Radix tree',L(o.l),n0(o.l))}<p class="small">The hash chain also does up to ${n0(k)} table lookups. Move “Cached prompts”: only the first bar changes.</p>`});
+{ // 10
+  const v=$('#v-hash'),base='You are a helpful assistant . Answer in short sentences . ',ex=[['First prompt',base+'What is paged attention ?'],['Same start, new question',base+'What is a radix tree ?'],['Change the first word',(base+'What is paged attention ?').replace('You','We')]];
+  let tab=new Map(),next=1,res='';
+  const h=s=>{let x=2166136261;for(const c of s){x^=c.codePointAt(0);x=Math.imul(x,16777619)}return(x>>>0).toString(16).padStart(8,'0').slice(0,6)};
+  v.innerHTML=`<div class="row">${ex.map((e,i)=>`<button data-i="${i}">${e[0]}</button>`).join('')}</div><div class="row" style="margin:12px 0"><input type="text" aria-label="Prompt" style="flex:1 1 280px" value="${ex[0][1]}"><select aria-label="Tenant"><option>Tenant 1</option><option>Tenant 2</option></select><button class="p send">Send prompt</button><button class="clr">Clear cache</button></div><div class="res" aria-live="polite"></div><h3>Cache table</h3><div class="tab row"></div>`;
+  const inp=$('input',v),out=$('.res',v);
+  const table=()=>$('.tab',v).innerHTML=tab.size?[...tab].map(([k,b])=>`<span class="chip"><code>${k}</code> → block ${b}</span>`).join(''):'<span class="muted">Empty. Send the first prompt to fill it.</span>';
+  const send=()=>{const w=inp.value.trim().split(/\s+/).filter(Boolean);if(!w.length){out.innerHTML='<p>Type a prompt first.</p>';return}
+    let p=$('select',v).value,ok=true,hit=0,H='';const add=[];
+    for(let i=0;i<w.length;i+=4){const b=w.slice(i,i+4);if(b.length<4){H+=`<div class="link part"><b>Not full</b><br>${esc(b.join(' '))}<br><span class="muted">compute, don't cache yet</span></div>`;break}
+      const k=h(p+'|'+b.join(' ')),found=tab.has(k);if(!found)ok=false;const last=i+4===w.length;
+      const redo=ok&&last;if(ok&&!redo)hit+=4;if(!found)add.push(k);
+      H+=`<div class="link ${ok?'hit':'miss'}"><b class="${ok?'good':'bad'}">${redo?'Found, but redone':ok?'Hit: block '+tab.get(k):'Miss: compute'}</b><br>${esc(b.join(' '))}<br><span class="muted">${i?'previous':'salt'} + tokens → <code>${k}</code></span></div>`;p=k}
+    add.forEach(k=>tab.set(k,next++));
+    out.innerHTML=`<div class="chain">${H}</div><p class="msg">Reused ${hit} of ${w.length} tokens. Computed ${w.length-hit}.${H.includes('redone')?' The last block is redone because the model needs a fresh result to choose the next token.':''}</p>`;table()};
+  v.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.i){inp.value=ex[b.dataset.i][1];send()}else if(b.matches('.send'))send();else{tab.clear();next=1;out.innerHTML='<p class="msg">Cache cleared.</p>';table()}});
+  inp.onkeydown=e=>{if(e.key==='Enter')send()};out.innerHTML='<p class="msg">Try the three buttons from left to right. Then switch tenant and send the first prompt again.</p>';table();
+}
+{ // 11
+  const Q=['You are a helpful assistant . What is AI ?','You are a helpful assistant . What is machine learning ?','You are a helpful assistant . Translate hello to French','You are a coding agent . Fix this bug','You are a helpful assistant . What is AI ? Software that learns . Give an example'];
+  const v=$('#v-radix');let root,clock,qi,msg,saved,total;const mk=(k,t)=>({k,t,c:new Map(),s:''});
+  const reset=()=>{root=mk([],0);clock=qi=saved=total=0;msg='Send the first prompt. The tree is empty, so everything must be computed.'};
+  const clean=n=>{n.s='';n.c.forEach(clean)};
+  function insert(w){clean(root);clock++;let n=root,i=0,split=null;
+    while(i<w.length){const c=n.c.get(w[i]);if(!c)break;let j=0;while(j<c.k.length&&i+j<w.length&&c.k[j]===w[i+j])j++;
+      if(j<c.k.length){const mid=mk(c.k.slice(0,j),clock);split=c.k[j];c.k=c.k.slice(j);mid.c.set(c.k[0],c);n.c.set(w[i],mid);mid.s='hit';i+=j;n=mid;break}
+      c.t=clock;c.s='hit';i+=j;n=c}
+    const matched=i;if(i<w.length){const l=mk(w.slice(i),clock);l.s='new';n.c.set(w[i],l)}
+    const re=Math.min(matched,w.length-1);saved+=re;total+=w.length;
+    msg=`Matched ${matched} of ${w.length} tokens. `+(matched===w.length?'The whole prompt is cached; only the last token is run again to choose the next one.':`Computed the other ${w.length-matched} and added them as a new branch.`)+(split?` A node was split just before “${esc(split)}”, where the prompts differ.`:'')}
+  function evict(){clean(root);let best=null;(function f(n){n.c.forEach((c,k)=>{if(!c.c.size){if(!best||c.t<best.c.t)best={p:n,k,c}}else f(c)})})(root);
+    if(!best){msg='The tree is empty.';return}best.p.c.delete(best.k);msg=`Removed the oldest leaf: “${esc(best.c.k.join(' '))}”, last used by prompt ${best.c.t}.`}
+  function tree(){let row=0,svg='',mxX=0;const W=132,G=24,RH=94;
+    const lines=k=>{const o=[''];k.forEach(t=>{t=t.length>15?t.slice(0,14)+'…':t;if((o.at(-1)+' '+t).length>17)o.push(t);else o[o.length-1]=(o.at(-1)+' '+t).trim()});if(o.length>3){o.length=3;o[2]+=' …'}return o};
+    (function f(n,d){const x=n===root?4:70+(d-1)*(W+G)+G;let ys=[];n.c.forEach(c=>ys.push(f(c,d+1)));const y=ys.length?(ys[0].y+ys.at(-1).y)/2:row++*RH+46;const w=n===root?66:W;
+      const L=n===root?['Start']:lines(n.k),H=n===root?34:L.length*17+31;mxX=Math.max(mxX,x+w);
+      ys.forEach(c=>svg+=`<path d="M${x+w} ${y}C${x+w+14} ${y} ${c.x-14} ${c.y} ${c.x} ${c.y}" fill="none" stroke="${c.s?'var(--ink)':'var(--line)'}" stroke-width="${c.s?2.5:1.5}"/>`);
+      const col=n.s==='hit'?'var(--good)':n.s==='new'?'var(--A)':'var(--line)';
+      svg+=`<g><rect x="${x}" y="${y-H/2}" width="${w}" height="${H}" rx="7" fill="var(--card)" stroke="${col}" stroke-width="${n.s?2.5:1.5}" ${n.s==='new'?'stroke-dasharray="6 4"':''}/>${L.map((t,i)=>`<text x="${x+10}" y="${y-H/2+(n===root?22:19+i*17)}">${esc(t)}</text>`).join('')}${n===root?'':`<text x="${x+10}" y="${y+H/2-9}" style="fill:var(--muted);font-size:12px">last used: prompt ${n.t}</text>`}</g>`;return{x,y,s:n.s}})(root,0);
+    const h=Math.max(1,row)*RH;return `<div class="scroll"><svg role="img" aria-label="Radix tree of cached prompts" width="${mxX+6}" height="${h}" viewBox="0 0 ${mxX+6} ${h}">${svg}</svg></div>`}
+  function draw(){v.innerHTML=`<div class="row"><button class="p" data-k="next" ${qi>=Q.length?'disabled':''}>Send prompt ${Math.min(qi+1,Q.length)} of ${Q.length}</button><button data-k="evict">Evict oldest leaf</button><button data-k="reset">Reset</button></div><p class="small muted" style="margin:12px 0 0">${qi<Q.length?'Next: '+Q[qi]:'All sent. Type your own below.'}</p><p class="msg" aria-live="polite">${msg}</p>${tree()}<div class="key"><span><i style="border:2px solid var(--good)"></i>Matched now</span><span><i style="border:2px dashed var(--A)"></i>Added now</span></div>${stats([[total?Math.round(saved/total*100)+'%':'0%','Of all tokens reused so far'],[n0(total-saved),'Tokens computed']])}<div class="row" style="margin-top:14px"><input type="text" aria-label="Your own prompt" placeholder="You are a helpful assistant . Tell me a joke" style="flex:1 1 280px"><button data-k="own">Send yours</button></div>`}
+  const act=k=>{if(k==='next')insert(Q[qi++].split(' '));if(k==='evict')evict();if(k==='reset')reset();if(k==='own'){const w=$('input',v).value.trim().split(/\s+/).filter(Boolean);if(!w.length){$('input',v).focus();return}insert(w)}draw();const f=$(`[data-k=${k}]`,v);if(f&&!f.disabled)f.focus({preventScroll:true})};
+  v.addEventListener('click',e=>{const b=e.target.closest('button');if(b)act(b.dataset.k)});v.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input'))act('own')});reset();draw();
+}
+// 12
+controls('#v-versus',slider('n','Matching tokens in a 2,000-token prompt',0,1990,10,1900)+select('b','Block size',[[16,'16 tokens'],[64,'64 tokens'],[256,'256 tokens']],16),o=>{const h=Math.floor(o.n/o.b)*o.b;return bar('Hash chain, whole blocks',h/2000,n0(h)+' reused')+bar('Radix tree, page size 1',o.n/2000,n0(o.n)+' reused')+`<p class="small">The hash chain recomputes ${n0(o.n-h)} matching tokens because their block is not a complete match.</p>`});
+{ // 13
+  const v=$('#v-evict');let b,msg,paused;
+  const reset=()=>{b=[['A'],['A'],['i',3],['B'],['f'],['i',1],['A'],['f'],['i',4],['B'],['i',2],['f']];paused=false;msg='Request A keeps growing. Press the button each time it needs another block.'};
+  const take=()=>{let i=b.findIndex(x=>x[0]==='f');if(i>=0){b[i]=['A',0,1];msg='A free block was available. Nothing is lost.';return}
+    const idle=b.map((x,i)=>[x,i]).filter(([x])=>x[0]==='i').sort((p,q)=>p[0][1]-q[0][1]);
+    if(idle.length){i=idle[0][1];const a=b[i][1];b[i]=['A',0,1];msg=`No free blocks, so the oldest cached block (age rank ${a}) was evicted. If that text returns, it must be computed again.`;return}
+    if(!paused){paused=true;b=b.map(x=>x[0]==='B'?['f']:x);i=b.findIndex(x=>x[0]==='f');b[i]=['A',0,1];msg='Nothing idle is left. <b>B is paused</b> and all its blocks are released. A takes one. B will resume later.';}};
+  const draw=()=>{v.innerHTML=`<div class="gpu">${b.map((x,i)=>`<div class="blk ${'AB'.includes(x[0])?'own '+x[0]:''} ${x[2]?'new':''}" style="min-height:66px"><b>${i}</b><br>${x[0]==='f'?'<span class="muted">free</span>':x[0]==='i'?`cached<br><span class="muted">${x[1]===1?'oldest':'rank '+x[1]}</span>`:'in use: '+x[0]}</div>`).join('')}</div><p class="msg" aria-live="polite">${msg}</p><div class="row"><button class="p">Give A a block</button><button>Reset</button>${paused?'<span>Waiting: B</span>':''}</div>`;
+    const[p,r]=$$('button',v);p.disabled=b.every(x=>x[0]==='A');p.onclick=()=>{b.forEach(x=>x.length=Math.min(x.length,2));take();if(b.every(x=>x[0]==='A'))msg='A now holds every block. It must finish, or be paused itself, before anything else can run.';draw();const q=$('button',v);if(!q.disabled)q.focus({preventScroll:true})};r.onclick=()=>{reset();draw()}};reset();draw();
+}
+// 14
+controls('#v-batch',slider('s','Places on the GPU',2,5,1,3),o=>{
+  const L=[3,8,5,6,2,7,4,3],k=o.s,A=Array.from({length:k},()=>[]),B=Array.from({length:k},()=>[]);let t=0;
+  for(let i=0;i<L.length;i+=k){const g=L.slice(i,i+k),m=Math.max(...g);for(let s=0;s<k;s++){const l=g[s]||0;if(l)A[s].push([i+s,l]);if(m-l)A[s].push([-1,m-l])}t+=m}
+  const e=Array(k).fill(0);L.forEach((l,i)=>{const s=e.indexOf(Math.min(...e));B[s].push([i,l]);e[s]+=l});const u=Math.max(...e),sum=L.reduce((a,b)=>a+b);e.forEach((x,s)=>{if(x<u)B[s].push([-1,u-x])});
+  const g=R=>R.map(r=>`<div class="gr">${r.map(([i,l])=>`<i class="${i<0?'hatch':COL[i%5]+' fill'}" style="width:${l/t*100}%">${i<0?'':'R'+(i+1)}</i>`).join('')}</div>`).join('');
+  return `<h3 style="margin-top:0">Static: ${t} steps, ${Math.round(sum/k/t*100)}% busy</h3>${g(A)}<h3>Continuous: ${u} steps, ${Math.round(sum/k/u*100)}% busy</h3>${g(B)}<div class="key"><span>Each row is one place; time runs left to right</span><span><i class="hatch"></i>Idle</span></div>`});
+// 15
+toggles('#v-order',['Arrival order','Cache-aware order'],i=>{const q=i?['A1','A2','A3','B1','B2','B3']:['A1','B1','A2','B2','A3','B3'];let c='',m=0;
+  return `<p>Two groups share different long prefixes, A and B. The cache has room for only one.</p><div class="chain">${q.map(x=>{const hit=c===x[0];c=x[0];if(!hit)m++;return `<div class="link ${hit?'hit':'miss'}" style="flex-basis:100px"><b>${x}</b><br><span class="${hit?'good':'bad'}">${hit?'Reuse':'Compute prefix'}</span></div>`}).join('')}</div>${stats([[m,'Times a prefix is computed'],[6-m,'Times it is reused']])}`});
+{ // 16
+  const F=[
+   {l:[[1,3],[4,6],[7,10]],n:[11,12],h:[],m:'A prompt arrives with 12 pages of 128 tokens. Parts of it are already stored in different places.'},
+   {l:[[1,3],[4,6],[7,10]],n:[11,12],h:range(1,6),m:'<b>Match locally.</b> One tree tracks both GPU and RAM, so this is quick. Pages 1–6 are found.'},
+   {l:[[1,3],[4,6],[7,10]],n:[11,12],h:range(7,10),m:'<b>Ask shared storage.</b> It has the next 4 pages, or 512 tokens. That is above the 256-token default threshold, so fetching starts.'},
+   {l:[[1,3],[4,10],[7,10]],n:[11,12],h:range(7,10),m:'<b>Prefetch into RAM.</b> Pages 7–10 are copied from storage. With several GPUs, all of them use the shortest length that any one received.'},
+   {l:[[1,10],[4,10],[7,10]],n:[11,12],h:range(4,10),m:'<b>Load onto the GPU.</b> The next layer loads while the current layer is computing, which hides much of the wait.'},
+   {l:[[1,12],[4,10],[7,10]],n:[],h:[11,12],m:'<b>Compute the rest.</b> Only pages 11 and 12 need prefill: 256 tokens instead of 1,536.'},
+   {l:[[1,12],[4,12],[7,12]],n:[],h:[11,12],m:'<b>Save the new pages.</b> With <code>write_through</code>, they are copied down so other requests can reuse them.'}];
+  stepper('#v-tiers',F,f=>['L1: GPU','L2: RAM','L3: shared storage'].map((t,i)=>`<div class="tier"><b>${t}</b><div class="row">${range(...f.l[i]).map(p=>`<span class="t A ${f.h.includes(p)?'fill':'read'}">${p}</span>`).join('')}</div></div>`).join('')+`<div class="tier"><b>Not stored anywhere</b><div class="row">${f.n.map(p=>`<span class="t out">${p}</span>`).join('')||'<span class="muted">none</span>'}</div></div><div class="key"><span><i class="A fill"></i>Part of this step</span><span><i class="A read"></i>Stored here</span></div>`);
+}
+// 17
+controls('#v-fetch',select('k','Model',[[131072,'Llama 3 8B (128 KiB per token)'],[327680,'Llama 2 70B (320 KiB per token)'],[819200,'Llama 2 13B (800 KiB per token)']],131072)+slider('t','Tokens to fetch',256,32768,256,10240)+slider('w','Storage bandwidth',.25,25,.25,12.5,' GB/s')+slider('p','Prefill speed',500,30000,500,10000,' tok/s'),o=>{
+  const f=o.k*o.t/o.w/1e9,r=o.t/o.p,l=1+.25*o.t/1024,m=Math.max(f,r,l),s=x=>x.toFixed(2)+' s';
+  return bar('Fetch',f/m,s(f))+bar('Recompute',r/m,s(r),'B')+bar('Default timeout limit',l/m,s(l),'D')+`<p class="msg">${f<r?'<span class="good">Fetching is faster.</span>':'<span class="bad">Recomputing is faster.</span>'} Fetching needs at least ${n1(o.k*o.p/1e9)} GB/s to win here.${l>r?' The default timeout allows a longer wait than recomputing, so tune it.':''}</p><p class="small muted">Estimate only: assumes full bandwidth and steady prefill speed. Measure both on your system.</p>`});
+// 18
+toggles('#v-route',['Take turns','Cache-aware routing'],i=>{const M=['X1','Y1','X2','Y2','X3','Y3'],S=[[],[],[]];let hit=0;M.forEach((m,j)=>{const s=i?(m[0]==='X'?0:1):j%3,h=S[s].some(x=>x.m[0]===m[0]);if(h)hit++;S[s].push({m,h})});
+  return S.map((s,j)=>`<div class="tier"><b>Server ${j+1}</b><div class="row">${s.map(x=>`<span class="t ${x.m[0]==='X'?'A':'B'} fill">${x.m}</span><span class="small ${x.h?'good':'bad'}">${x.h?'reuse':'recompute'}</span>`).join('')||'<span class="muted">free for other work</span>'}</div></div>`).join('')+stats([[hit,'Messages that reuse history'],[6-hit,'Messages that start cold']])});
+</script>
+
+<script>
+function after(sel,id,title,text){$(sel).insertAdjacentHTML('afterend',`<h3>${title}</h3><p>${text}</p><div class="viz" id="${id}"></div>`);return '#'+id}
+function player(id,n,draw,ms=700){
+  const v=$(id);let i=0,t=null;
+  v.innerHTML='<div class="stage"></div><div class="play"><button class="p">Play</button><input type="range" aria-label="Move through the animation" min="0" value="0"><span class="muted small"></span></div>';
+  const b=$('button',v),r=$('input',v);r.max=n-1;
+  const go=()=>{$('.stage',v).innerHTML=draw(i);r.value=i;$('.play span',v).textContent=`${i+1} / ${n}`;b.textContent=t?'Pause':i===n-1?'Play again':'Play'};
+  const stop=()=>{clearInterval(t);t=null};
+  b.onclick=()=>{if(t)stop();else{if(i===n-1)i=0;t=setInterval(()=>{i++;if(i>=n-1){i=n-1;stop()}go()},ms)}go()};
+  r.oninput=()=>{stop();i=+r.value;go()};go();
+}
+const msg=s=>`<p class="msg">${s}</p>`;
+const gantt=(rows,T)=>rows.map(([l,s])=>`<div class="gl"><span>${l}</span><div class="gr">${s.map(([t,w,c])=>`<i class="${c}" style="width:${w/T*100}%">${t}</i>`).join('')}</div></div>`).join('');
+const key=a=>`<div class="key">${a.map(([c,t])=>`<span><i class="${c}"></i>${t}</span>`).join('')}</div>`;
+
+{ // 1: attention triangle
+  const id=after('#v-why + p','x-matrix','See the repeated work','Each row is a token, and each square is one look back at an earlier token. Press play and compare how much is calculated at every step.');
+  const grid=(rows,cache,s)=>`<div class="mx">${range(0,63).map(k=>{const r=k>>3,c=k%8;if(c>r||r>=rows)return '<i></i>';return `<i class="A ${!cache||s===0||r===rows-1?'fill':'read'}"></i>`}).join('')}</div>`;
+  player(id,5,s=>{const n=4+s,all=n*(n+1)/2;return `<div class="two"><div><p><b>Without a cache:</b> ${all} squares calculated</p>${grid(n,0,s)}</div><div><p><b>With a cache:</b> ${s?n:all} squares calculated</p>${grid(n,1,s)}</div></div>${key([['A fill','Calculated in this step'],['A read','Finished earlier, not repeated']])}${msg(s?`Token ${n}: the cache only needs the new row.`:'Prefill: the 4 prompt tokens are processed together either way.')}`},1100);
+  const t=after(id,'x-time','What you feel as a user','The first wait covers the whole prompt. After that, tokens arrive one by one.');
+  $(t).innerHTML=gantt([['GPU work',[['Prefill',8,'B fill'],...range(1,8).map(i=>['',1.5,'A fill'])]],['What you see',[['',8,'sp'],...range(1,8).map(i=>['T'+i,1.5,'A read'])]]],20)+key([['B fill','Time to first token'],['A fill','Delay between tokens, one per block']])+'<p class="small muted" style="margin:12px 0 0">Illustrative widths, not measurements.</p>';
+}
+{ // 2: growth chart and heads
+  const id=after('#v-size + pre','x-grow','Watch it grow','Memory rises in a straight line as a conversation gets longer. The steepness depends on the model.');
+  const M=[['Llama 2 13B',819200,'B'],['Llama 2 70B',327680,'D'],['Llama 3 8B',131072,'A']],X=t=>56+t/32768*500,Y=g=>250-g/30*225;
+  $(id).innerHTML=`<p><b>KV memory for one conversation (GB)</b></p><div class="scroll"><svg class="wide" viewBox="0 0 700 300" role="img" aria-label="At 32,768 tokens, Llama 2 13B needs 26.8 GB, Llama 2 70B needs 10.7 GB and Llama 3 8B needs 4.3 GB">${[0,10,20,30].map(g=>`<line x1="56" x2="556" y1="${Y(g)}" y2="${Y(g)}" stroke="var(--line)"/><text x="44" y="${Y(g)+4}" text-anchor="end">${g}</text>`).join('')}${[0,8192,16384,24576,32768].map(t=>`<text x="${X(t)}" y="272" text-anchor="middle">${n0(t)}</text>`).join('')}<text x="306" y="294" text-anchor="middle">Tokens in the conversation</text>${M.map(([n,b,c])=>{const g=b*32768/1e9;return `<line x1="${X(0)}" y1="${Y(0)}" x2="${X(32768)}" y2="${Y(g)}" stroke="var(--${c})" stroke-width="3"/><circle cx="${X(32768)}" cy="${Y(g)}" r="5" fill="var(--${c})"/><text x="568" y="${Y(g)+5}">${n}: ${g.toFixed(1)}</text>`}).join('')}</svg></div><p class="small muted" style="margin:8px 0 0">16-bit KV. Llama 2 officially supports 4,096 tokens; longer lengths are shown only to compare growth. The 70B model grows more slowly than the 13B because it shares KV between heads.</p>`;
+  const h=after('#v-heads','x-heads','How sharing between heads works','Each circle is a query head asking a question. Each box is a set of keys and values that must be stored.');
+  const O=[['Every head has its own',8,'8 sets stored. Most memory.'],['GQA: groups share',2,'2 sets stored: 4 times less.'],['MQA: all share one',1,'1 set stored: 8 times less, though quality can drop.'],['MLA: compressed',0,'One small compressed vector is stored. Each head gets its keys and values from it when needed.']];
+  toggles(h,O.map(o=>o[0]),i=>{const k=O[i][1]||1,qx=j=>50+j*80,kx=j=>(j+.5)*(640/k)+10;return `<div class="scroll"><svg class="wide" viewBox="0 0 660 190" role="img" aria-label="${O[i][2]}">${range(0,7).map(j=>`<line x1="${qx(j)}" y1="48" x2="${kx(Math.floor(j/(8/k)))}" y2="128" stroke="var(--muted)" stroke-width="1.5" ${i===3?'stroke-dasharray="5 4"':''}/><circle cx="${qx(j)}" cy="30" r="19" fill="var(--A)"/><text x="${qx(j)}" y="35" text-anchor="middle" style="fill:#fff">Q${j+1}</text>`).join('')}${range(0,k-1).map(j=>{const w=i===3?110:62;return `<rect x="${kx(j)-w/2}" y="128" width="${w}" height="40" rx="7" fill="var(--${i===3?'D':'B'})"/><text x="${kx(j)}" y="153" text-anchor="middle" style="fill:#fff">${i===3?'compressed':'K + V'}</text>`}).join('')}</svg></div>${msg(O[i][2])}`});
+}
+{ // 4: mapping
+  const id=after('#v-alloc','x-map','Follow the block table','The text stays in order for the reader. The table is the only thing that knows where each piece really is.');
+  const T=['The cat sat on','the mat and then','it fell fast asleep','in the warm sun'],P=[5,1,6,3];
+  player(id,5,s=>`<div class="scroll"><svg class="wide" viewBox="0 0 720 370" role="img" aria-label="Logical blocks mapped through a block table to scattered physical blocks"><text x="10" y="20">Text, in order</text><text x="292" y="20">Block table</text><text x="520" y="20">GPU memory</text>${T.map((t,i)=>{const y=54+i*76,o=i<s,py=34+P[i]*41;return `<g class="${o?'':'dim'}"><rect x="10" y="${y}" width="170" height="44" rx="7" fill="var(--card)" stroke="var(--${COL[i]})" stroke-width="2"/><text x="22" y="${y+27}">${t}</text><rect x="292" y="${y}" width="96" height="44" rx="7" fill="var(--soft)"/><text x="340" y="${y+27}" text-anchor="middle">${o?`${i} → ${P[i]}`:`${i} → ?`}</text></g>${o?`<path d="M180 ${y+22}H292M388 ${y+22}C450 ${y+22} 460 ${py+17} 520 ${py+17}" fill="none" stroke="var(--${COL[i]})" stroke-width="${i===s-1?4:2}"/>`:''}`}).join('')}${range(0,7).map(b=>{const i=P.indexOf(b),o=i>=0&&i<s,y=34+b*41;return `<rect x="520" y="${y}" width="190" height="34" rx="6" fill="${o?`var(--${COL[i]})`:'var(--card)'}" stroke="var(--line)"/><text x="532" y="${y+22}" ${o?'style="fill:#fff"':''}>${b}: ${o?T[i]:'free'}</text>`}).join('')}</svg></div>${msg(s?`Logical block ${s-1} was placed in physical block ${P[s-1]}. The table records it.`:'No blocks used yet.')}`,1100);
+}
+{ // 5: block size, live server
+  const id=after('#v-gain + p','x-bs','The block size trade-off','Making one side better makes the other worse. A size such as 16 sits in the middle.');
+  const B=[1,4,16,64,256];
+  $(id).innerHTML=`<div class="two"><div><p><b>Average empty slots per request</b></p>${B.map(b=>bar('Block of '+b,(b-1)/2/128,n1((b-1)/2),'B')).join('')}</div><div><p><b>Table entries for 500 tokens</b></p>${B.map(b=>bar('Block of '+b,Math.ceil(500/b)/500,Math.ceil(500/b))).join('')}</div></div><p class="small muted" style="margin:8px 0 0">The average assumes request lengths vary evenly, so the last block is about half empty.</p>`;
+  const v=after(id,'x-race','Two servers, same requests','Both servers have 64 token slots and the same 16 requests waiting. Press play and see which finishes first.');
+  const sim=paged=>{const R=[[4,11],[3,6],[5,12],[3,5],[4,9],[3,7],[5,10],[3,6],[4,12],[3,5],[4,8],[3,7],[5,11],[3,6],[4,9],[3,5]].map(([n,t],id)=>({id,n,t,b:[]})),q=[...R],run=[],F=[],S=paged?4:16;let done=0;const free=paged?[5,12,1,9,14,3,7,0,10,15,2,8,13,4,11,6]:[0,1,2,3];
+    const snap=()=>{const c=Array(64).fill('');run.forEach(r=>r.b.forEach((b,k)=>{for(let j=0;j<S;j++)c[b*S+j]=COL[r.id%5]+(k*S+j<r.n?' fill':' hatch')}));F.push({c,done,run:run.length,wait:q.length})};
+    for(let g=0;g<200&&done<16;g++){
+      while(q.length){const need=paged?Math.ceil(q[0].n/4):1;if(paged?(free.length-need>=2||!run.length):free.length)
+        {const r=q.shift();r.b=free.splice(0,need);run.push(r)}else break}
+      snap();
+      for(const r of [...run]){if(!run.includes(r))continue;
+        if(paged&&r.n%4===0){if(!free.length){const z=run.pop();free.push(...z.b);z.b=[];q.unshift(z);if(z===r)continue}r.b.push(free.shift())}
+        r.n++;if(r.n===r.t){run.splice(run.indexOf(r),1);free.push(...r.b);done++}}}
+    snap();return F};
+  const a=sim(false),p=sim(true),N=Math.max(a.length,p.length);window.raceResult=[a.length-1,p.length-1];
+  const side=(t,F,i)=>{const f=F[Math.min(i,F.length-1)],e=i>=F.length-1;return `<div><p><b>${t}</b></p><div class="mem">${f.c.map(c=>`<i class="${c}"></i>`).join('')}</div>${stats([[f.run,'Running'],[f.wait,'Waiting'],[f.done+' / 16','Finished']])}<p class="small ${e?'good':'muted'}">${e?`All done after ${F.length-1} steps`:`Step ${i}`}</p></div>`};
+  player(v,N,i=>`<div class="two">${side('Reserve the maximum',a,i)}${side('Paged blocks',p,i)}</div>${key([['A fill','Holds a token'],['hatch','Held but empty'],['','Free']])}`,650);
+}
+// 7: sharing at scale
+controls(after('#v-share','x-scale','Sharing at scale','The more people use the same system prompt, the more it saves. Drag the number of users.'),slider('u','Users at the same time',1,200,1,50)+slider('s','Shared prompt tokens',0,8000,16,2000)+slider('o','Tokens unique to each user',16,2000,16,304),o=>{const S=Math.floor(o.s/16),U=Math.ceil((o.s-S*16+o.o)/16),a=(S+U)*o.u,b=S+U*o.u;return `<p><b>Blocks needed (16 tokens each)</b></p>${bar('Without sharing',1,n0(a),'B')}${bar('With sharing',b/a,n0(b))}<p class="msg">Sharing saves ${Math.round((1-b/a)*100)}%. For Llama 3 8B, that is ${n1((a-b)*16*131072/1e9)} GB of GPU memory.</p>`});
+{ // 9: search race
+  const id=after('#v-speed + p','x-find','Watch the three searches','Eight prompts are cached. Each method does one operation per tick. The best match is prompt 5, with 7 of 8 tokens.');
+  const L=[2,5,0,3,7,1,4,2],ops=[];L.forEach((l,r)=>{for(let c=0;c<=l;c++)ops.push([r,c,c<l])});
+  player(id,ops.length+1,s=>{const m={};ops.slice(0,s).forEach(([r,c,ok])=>m[r*8+c]=ok?'C fill':'E fill');
+    const rx=Math.min(s,8),hx=Math.min(s,4);
+    return `<div class="two"><div><p><b>Check every prompt</b>: ${s} comparisons</p>${L.map((_,r)=>`<div class="gl" style="grid-template-columns:24px minmax(0,1fr);gap:6px"><span class="small">${r+1}</span><div class="mem" style="grid-template-columns:repeat(8,minmax(0,1fr));margin:1px 0">${range(0,7).map(c=>`<i class="${m[r*8+c]||''}"></i>`).join('')}</div></div>`).join('')}</div>
+    <div><p><b>Radix tree</b>: ${rx} comparisons</p><div class="mem" style="grid-template-columns:repeat(8,minmax(0,1fr))">${range(0,7).map(c=>`<i class="${c<rx?(c<7?'C fill':'E fill'):''}"></i>`).join('')}</div><p class="small ${rx===8?'good':'muted'}">${rx===8?'Done: 7 tokens matched':'Following one path'}</p>
+    <p style="margin-top:24px"><b>Hash chain</b>, 2 tokens per block: ${hx} lookups</p><div class="mem" style="grid-template-columns:repeat(4,minmax(0,1fr))">${range(0,3).map(c=>`<i class="${c<hx?(c<3?'C fill':'E fill'):''}"></i>`).join('')}</div><p class="small ${hx===4?'good':'muted'}">${hx===4?'Done: 3 blocks matched, so 6 tokens':'Looking up one block at a time'}</p></div></div>${key([['C fill','Match'],['E fill','Stops here'],['','Not checked']])}`},350);
+}
+// 10: timing leak
+toggles(after('#hash > p:last-of-type','x-salt','See the timing leak','Tenant 2 tries four guesses to learn what Tenant 1 sent. Watch the response times.'),['No salt','A salt per tenant'],i=>{const G=['“Our merger with Acme”','“Our merger with Birch”','“Our merger with Cedar”','“Our merger with Delta”'];return `<p><b>Time to first token for each guess</b></p>${G.map((g,j)=>{const hit=!i&&j===1;return bar(g,hit?.15:.9,hit?'fast':'normal',hit?'E':'')}).join('')}${msg(i?'<span class="good">Every guess takes the same time.</span> Tenant 2 learns nothing.':'<span class="bad">One guess is faster, so it was already cached.</span> Tenant 2 now knows what Tenant 1 asked about.')}<p class="small muted" style="margin:0">Illustrative times. Real attacks need many careful measurements.</p>`});
+{ // 13: recompute vs swap
+  const id=after('#v-evict + p','x-pause','Two ways to resume','Both pause the request. They differ in how its KV comes back.');
+  $(id).innerHTML=gantt([['Recompute',[['Run',5,'A fill'],['Paused, KV deleted',6,'hatch'],['Rebuild KV',4,'B fill'],['Run',5,'A fill']]],['Swap',[['Run',5,'A fill'],['Out',1.5,'D fill'],['Paused, KV in RAM',4.5,'hatch'],['In',1.5,'D fill'],['Run',5,'A fill']]]],20)+key([['A fill','Generating'],['B fill','GPU calculation'],['D fill','Copying to or from RAM']])+'<p class="small muted" style="margin:12px 0 0">Illustrative. Swap is not always faster: it depends on the copy speed and how long the request is.</p>';
+}
+{ // 16: layer overlap
+  const id=after('#tiers > p:last-of-type','x-layer','Hiding the loading time','The model works layer by layer, so it can start before all the KV has arrived.');
+  const l=n=>['Load '+n,1,'D fill'],c=n=>['Run '+n,1,'A fill'],R=[1,2,3,4];
+  $(id).innerHTML=`<p><b>Load everything, then run: 8 units</b></p>${gantt([['Copying',R.map(l)],['GPU',[['',4,'sp'],...R.map(c)]]],8)}<p style="margin-top:20px"><b>Overlap them: 5 units</b></p>${gantt([['Copying',R.map(l)],['GPU',[['',1,'sp'],...R.map(c)]]],8)}<p class="small muted" style="margin:12px 0 0">Assumes loading and running a layer take equal time.</p>`;
+}
+{ // 17: prefetch policies, write policies
+  const id=after('#fetch .scroll','x-policy','Compare the three waiting policies','Eight pages arrive from storage, one per tick. The GPU is ready at tick 3 and the timeout is at tick 5.');
+  const P=[['best_effort',3],['timeout',5],['wait_complete',8]];
+  player(id,9,t=>P.map(([n,e])=>{const got=Math.min(t,e),d=t>=e;return `<div class="tier"><code>${n}</code><div><div class="row">${range(1,8).map(p=>`<span class="t ${p<=got?'A fill':d?'B hatch':''}">${p}</span>`).join('')}</div><span class="small ${d?'good':'muted'}">${d?`Started at tick ${e}: reuses ${e}, recomputes ${8-e}`:'Waiting'}</span></div></div>`}).join('')+key([['A fill','Arrived'],['B hatch','Will be recomputed'],['','Still on the way']]),800);
+  $$('#fetch h3').at(-1).id='write-h';const table=$('#write-h').nextElementSibling;table.id='write-t';
+  const w=after('#write-t','x-write','Where the copies are over time','Follow one page of KV through four moments. The policies differ in when the RAM copy appears.');
+  const E=['Just computed','Used again','Evicted from GPU','After that'],W=[['write_through',[1,1,1,1]],['write_through_selective',[0,1,1,1]],['write_back',[0,0,1,1]]],g=[1,1,0,0];
+  $(w).innerHTML=`<div class="scroll"><table style="min-width:560px"><tr><th></th>${E.map(e=>`<th>${e}</th>`).join('')}</tr>${W.map(([n,r])=>`<tr><td><code>${n}</code></td>${r.map((x,i)=>`<td><span class="t ${g[i]?'A fill':'dim'}">GPU</span> <span class="t ${x?'D fill':'dim'}">RAM</span></td>`).join('')}</tr>`).join('')}</table></div><p class="small muted" style="margin:12px 0 0">Filled means a copy exists there. In this example, one repeat use is enough for the selective policy. A page never reused would simply be dropped.</p>`;
+}
+{ // 19: speculative decoding, PD split
+  const last=$('#more .scroll');last.id='more-t';
+  const id=after('#more-t','x-spec','Speculative decoding, step by step','A small model guesses ahead. The large model checks all the guesses in one pass.');
+  const F=[[['The','sky'],[],0,'The text so far.'],[['The','sky'],[['is',''],['blue',''],['and',''],['very','']],0,'The small model quickly guesses 4 tokens.'],[['The','sky'],[['is','C'],['blue','C'],['and','E'],['very','E']],1,'The large model checks all 4 in one pass. It accepts 2, rejects “and”, and drops everything after it.'],[['The','sky','is','blue','today'],[],1,'The large model supplies its own token, “today”. That is 3 new tokens from one large-model pass.'],[['The','sky','is','blue','today'],[['because','C'],['air','C'],['scatters','C'],['light','C']],2,'Next round: all 4 guesses are accepted.'],[['The','sky','is','blue','today','because','air','scatters','light','.'],[],2,'The same pass also gives one extra token. <b>8 new tokens took 2 large-model passes instead of 8.</b>']];
+  player(id,F.length,i=>{const[t,g,p,m]=F[i];return `<div class="row" style="min-height:76px">${t.map(x=>`<span class="t A fill">${x}</span>`).join('')}${g.map(([x,c])=>`<span class="t ${c?c+' fill':'out'}">${x}</span>`).join('')}</div>${key([['A fill','Final text'],['out','Guess'],['C fill','Accepted'],['E fill','Rejected']])}${stats([[p,'Large-model passes'],[t.length-2,'New tokens kept']])}${msg(m)}`},1800);
+  const d=after(id,'x-pd','Why separate prefill and decode','A long prompt can freeze everyone else on the same GPU. Separate GPUs avoid that.');
+  const D=n=>range(1,n).map(()=>['',1,'A fill']);
+  $(d).innerHTML=`<p><b>One GPU does both</b></p>${gantt([['Shared GPU',[...D(4),['Someone’s long prompt',7,'B fill'],...D(5)]]],16)}<p style="margin-top:20px"><b>Separate GPUs</b></p>${gantt([['Prefill GPU',[['',4,'sp'],['Someone’s long prompt',7,'B fill'],['KV sent',2,'D fill']]],['Decode GPU',D(16)]],16)}${key([['A fill','One token for the other users'],['B fill','Prefill'],['D fill','KV transfer']])}<p class="small muted" style="margin:12px 0 0">Illustrative. Some engines instead split long prompts into chunks to shorten the freeze.</p>`;
+}
+{ // 20: journey
+  const ol=$('#recap ol');ol.id='recap-l';
+  const id=after('#recap-l','x-journey','Watch one request travel','A 12-page prompt goes through every stage. Press play, or drag to any point.');
+  const N=['Route','Match','Fetch','Share','Allocate','Prefill','Decode','Finish'];
+  const S=[['????????????','Sent to the server most likely to remember this prompt.'],['ggggggrrnnnn','Pages 1–6 are on the GPU, 7–8 are in RAM, and 9–12 are new.'],['ggggggggnnnn','Pages 7–8 are copied from RAM to the GPU.'],['ssssssssnnnn','The request points to 8 existing pages. Nothing is duplicated.'],['sssssssseeee','Free blocks are taken for the 4 new pages. They are empty for now.'],['sssssssscccc','Only 4 pages are computed, instead of 12.'],['ssssssssccccdd','New tokens are written one by one, adding blocks when needed.'],['kkkkkkkkkkkkkk','The request is done. Its full blocks stay cached for the next one.']];
+  const C={'?':'',g:'A read',r:'D read',n:'out',s:'A fill',e:'B hatch',c:'B fill',d:'C fill',k:'A read'};
+  player(id,8,i=>`<div class="stages">${N.map((n,j)=>`<span class="chip ${j===i?'now':j>i?'dim':''}">${j+1}. ${n}</span>`).join('')}</div><div class="row" style="min-height:76px">${[...S[i][0]].map((c,j)=>`<span class="t ${C[c]}">${j+1}</span>`).join('')}</div>${key([['A read','Cached on GPU'],['D read','In RAM'],['out','Not cached'],['A fill','Reused'],['B hatch','Empty block'],['B fill','Computed'],['C fill','Generated']])}${msg(S[i][1])}`,1700);
+}
+mark();
+</script>
+</body>
+</html>
